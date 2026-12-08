@@ -187,24 +187,41 @@ Component.register('vrpayment-order-detail', {
 
 	methods: {
 		createdComponent() {
-			this.orderId = this.$route.params.id;
+			const orderId = this.$route.params.id;
+			this.orderId = orderId;
 			const orderRepository = this.repositoryFactory.create('order');
 			const orderCriteria = new Criteria(1, 1);
 			orderCriteria.addAssociation('transactions');
-			orderCriteria.getAssociation('transactions').addSorting(Criteria.sort('createdAt', 'DESC'));
+			const transactionsCriteria = orderCriteria.getAssociation('transactions');
+			transactionsCriteria.addSorting(Criteria.sort('createdAt', 'DESC'));
+			transactionsCriteria.addSorting(Criteria.sort('id', 'DESC'));
+			transactionsCriteria.setLimit(1);
 
-			orderRepository.get(this.orderId, Context.api, orderCriteria).then((order) => {
+			return orderRepository.get(orderId, Context.api, orderCriteria).then((order) => {
+				if (this.orderId !== orderId) {
+					return;
+				}
 				this.order = order;
-				this.isLoading = false;
-				var totalAmountTemp = 0;
-				var refundsAmountTemp = 0;
-				const vrpaymentTransactionId = order.transactions[0].customFields.vrpayment_transaction_id;
-				this.VRPaymentTransactionService.getTransactionData(order.salesChannelId, vrpaymentTransactionId)
-					.then((VRPaymentTransaction) => {
-						this.currency = VRPaymentTransaction.transactions[0].currency;
+				const vrpaymentTransactionId = order.transactions?.[0]?.customFields?.vrpayment_transaction_id;
+				if (!vrpaymentTransactionId) {
+					return;
+				}
 
-						VRPaymentTransaction.transactions[0].authorized_amount = Utils.format.currency(
-							VRPaymentTransaction.transactions[0].authorizationAmount,
+				let totalAmountTemp = 0;
+				let refundsAmountTemp = 0;
+				return this.VRPaymentTransactionService.getTransactionData(order.salesChannelId, vrpaymentTransactionId)
+					.then((VRPaymentTransaction) => {
+						if (this.orderId !== orderId) {
+							return;
+						}
+						const transaction = VRPaymentTransaction?.transactions?.[0];
+						if (!transaction?.id || !Array.isArray(transaction.lineItems)) {
+							throw new Error('VRPayment response does not contain transaction details.');
+						}
+
+						this.currency = transaction.currency;
+						transaction.authorized_amount = Utils.format.currency(
+							transaction.authorizationAmount,
 							this.currency
 						);
 
@@ -234,7 +251,7 @@ Component.register('vrpayment-order-detail', {
 
 						});
 
-						VRPaymentTransaction.transactions[0].lineItems.forEach((lineItem) => {
+						transaction.lineItems.forEach((lineItem) => {
 							if (!lineItem.id) {
 								lineItem.id = lineItem.uniqueId;
                             }
@@ -265,29 +282,24 @@ Component.register('vrpayment-order-detail', {
 
 						});
 
-						this.lineItems = VRPaymentTransaction.transactions[0].lineItems;
+						this.lineItems = transaction.lineItems;
 						this.transactionData = VRPaymentTransaction;
-						this.transaction = this.transactionData.transactions[0];
-						this.refundAmount = Number(this.transactionData.transactions[0].amountIncludingTax);
+						this.transaction = transaction;
+						this.refundAmount = Number(transaction.amountIncludingTax);
 						this.refundableAmount = parseFloat(parseFloat(totalAmountTemp) - parseFloat(refundsAmountTemp));
-
-					}).catch((errorResponse) => {
-					try {
-						this.createNotificationError({
-							title: this.$tc('vrpayment-order.paymentDetails.error.title'),
-							message: errorResponse.message,
-							autoClose: false
-						});
-					} catch (e) {
-						this.createNotificationError({
-							title: this.$tc('vrpayment-order.paymentDetails.error.title'),
-							message: errorResponse.message,
-							autoClose: false
-						});
-					} finally {
-						this.isLoading = false;
-					}
-				});
+					});
+			}).catch((error) => {
+				if (this.orderId === orderId) {
+					this.createNotificationError({
+						title: this.$tc('vrpayment-order.paymentDetails.error.title'),
+						message: error.message,
+						autoClose: false
+					});
+				}
+			}).finally(() => {
+				if (this.orderId === orderId) {
+					this.isLoading = false;
+				}
 			});
 		},
 		downloadPackingSlip() {
@@ -341,6 +353,8 @@ Component.register('vrpayment-order-detail', {
 				transactions: [],
 				refunds: []
 			};
+			this.transaction = {};
+			this.closeModal();
 			this.lineItems = [];
 			this.refundLineItemQuantity = [];
 			this.refundLineItemAmount = [];

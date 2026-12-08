@@ -1,6 +1,6 @@
 {% block vrpayment_order_detail %}
 <div class="vrpayment-order-detail">
-	<div v-if="!isLoading">
+	<div v-if="!isLoading && transaction.id">
 		<mt-card :title="$tc('vrpayment-order.paymentDetails.cardTitle')">
 			<template #grid>
 				{% block vrpayment_order_actions_section %}
